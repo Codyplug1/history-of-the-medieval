@@ -1,0 +1,16 @@
+{
+  "name": "knight-aura-arena",
+  "version": "1.0.0",
+  "description": "Multiplayer Roblox-style knight sword battle on a night mountain. Up to 20 knights, bots fill empty slots.",
+  "type": "module",
+  "main": "server.js",
+  "scripts": {
+    "start": "node server.js"
+  },
+  "engines": {
+    "node": ">=18"
+  },
+  "dependencies": {
+    "ws": "^8.18.0"
+  }
+}
