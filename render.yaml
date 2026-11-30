@@ -1,8 +1,6 @@
 services:
   - type: web
-    name: knight-aura-arena
-    runtime: node
-    plan: free
-    buildCommand: npm install
-    startCommand: npm start
-    healthCheckPath: /health
+    name: hidden-contract
+    runtime: static
+    buildCommand: ""
+    staticPublishPath: .
