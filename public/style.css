@@ -79,6 +79,15 @@ body.touch .desk { display: none; }
 .bar.top { top: 0; } .bar.bottom { bottom: 0; }
 #bars.on .bar { height: 11vh; }
 body.cine #hud > *:not(#hurt):not(#feed) { opacity: 0; transition: opacity 0.3s; }
+#finname { position: absolute; left: 0; right: 0; bottom: 3vh; text-align: center; font-size: clamp(22px, 4vw, 44px); font-weight: 900;
+  letter-spacing: 14px; color: #ffcf4a; opacity: 0; transition: opacity 0.25s, letter-spacing 1.2s ease-out; text-shadow: 0 0 24px rgba(255,170,40,0.9); }
+#finname.show { opacity: 1; letter-spacing: 22px; }
+#flash { position: fixed; inset: 0; background: #fff; opacity: 0; pointer-events: none; z-index: 6; }
+#hitmark { position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%); font-size: 26px; font-weight: 900; color: #fff;
+  text-shadow: 0 0 8px #ff6b3a; opacity: 0; }
+input[type=range] { width: 120px; padding: 0; vertical-align: middle; }
+#btn-view { position: absolute; left: calc(18px + env(safe-area-inset-left)); top: 60px; width: 48px; height: 48px; border-radius: 50%;
+  font-size: 22px; background: rgba(255,255,255,0.12); border: 2px solid rgba(255,255,255,0.4); pointer-events: auto; }
 #hurt { position: absolute; inset: 0; opacity: 0; background: radial-gradient(ellipse at center, transparent 40%, rgba(200,0,0,0.65) 100%); }
 #finprompt { position: absolute; top: 58%; width: 100%; text-align: center; font-size: 26px; font-weight: 900; letter-spacing: 6px;
   color: #ffcf4a; text-shadow: 0 0 18px rgba(255,180,40,0.9); animation: pulse 0.6s infinite alternate; }

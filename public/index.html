@@ -20,7 +20,8 @@
 <body>
   <canvas id="scene"></canvas>
 
-  <div id="bars"><div class="bar top"></div><div class="bar bottom"></div></div>
+  <div id="bars"><div class="bar top"></div><div class="bar bottom"></div><div id="finname"></div></div>
+  <div id="flash"></div>
   <div id="hud" class="hidden">
     <div id="vignette"></div>
     <div id="hurt"></div>
@@ -35,7 +36,8 @@
     </div>
     <div id="abilities"></div>
     <div id="crosshair"></div>
-    <div id="hint">Click to lock the mouse &middot; Left click slash (hold = heavy) &middot; Right click / Shift block &middot; F finisher &middot; 1-4 abilities &middot; Esc unlock</div>
+    <div id="hitmark">&#10005;</div>
+    <div id="hint">Click to lock the mouse &middot; Left click slash (hold = heavy) &middot; Right click / Shift block &middot; F finisher &middot; 1-4 abilities &middot; V camera &middot; Esc unlock</div>
     <div id="dead" class="hidden"><div id="dead-title">SLAIN</div><div id="dead-sub"></div></div>
   </div>
 
@@ -45,6 +47,7 @@
     <button id="btn-attack">&#9876;</button>
     <button id="btn-block">&#128737;</button>
     <button id="btn-fin" class="hidden">FINISH</button>
+    <button id="btn-view">&#128065;</button>
   </div>
 
   <div id="title" class="overlay">
@@ -63,6 +66,8 @@
     <div class="row small">
       Graphics:
       <select id="quality"><option value="auto">Auto</option><option value="high">High</option><option value="low">Low (faster)</option></select>
+      &nbsp; FOV: <input id="fov" type="range" min="70" max="110" step="1" /> <span id="fov-val"></span>
+      &nbsp; View: <select id="view"><option value="fp">First person</option><option value="tp">Third person</option></select>
     </div>
     <p id="status"></p>
     <p class="keys desk"><b>WASD</b> move &middot; <b>Mouse</b> look &middot; <b>Left click</b> slash (<b>hold</b> = heavy) &middot; <b>Right click / Shift</b> block &middot; <b>F</b> finisher &middot; <b>1-4</b> abilities</p>

@@ -24,7 +24,10 @@ export function heightAt(x, z) {
   const d = Math.hypot(x, z);
   let h = vnoise(x * 0.025, z * 0.025) * 4 + vnoise(x * 0.07 + 30, z * 0.07) * 1.3;
   h += 11 * Math.exp(-((d / 24) ** 2));                          // central hill ("king of the hill")
-  if (d > ARENA_R - 5) { const t = d - (ARENA_R - 5); h += t * t * 0.09 + t * 0.6; } // edge mountains
+  if (d > ARENA_R - 5) {                                          // a capped mountain ring around the arena (max ~55 high)
+    const t = Math.min(1, (d - (ARENA_R - 5)) / 45), s = t * t * (3 - 2 * t);
+    h += s * (42 + vnoise(x * 0.04 + 7, z * 0.04) * 10);
+  }
   return h;
 }
 
@@ -35,8 +38,8 @@ export function decorations() {
     const a = rnd() * Math.PI * 2, r = 30 + rnd() * (ARENA_R - 30);
     trees.push([Math.cos(a) * r, Math.sin(a) * r, 0.9 + rnd() * 0.6]);
   }
-  for (let k = 0; k < 140; k++) {        // dense forest on the edge mountains
-    const a = rnd() * Math.PI * 2, r = ARENA_R + 2 + rnd() * 40;
+  for (let k = 0; k < 140; k++) {        // forest on the lower slopes of the edge mountains
+    const a = rnd() * Math.PI * 2, r = ARENA_R + 1 + rnd() * 18;
     trees.push([Math.cos(a) * r, Math.sin(a) * r, 1.3 + rnd() * 0.9]);
   }
   for (let k = 0; k < 70; k++) {

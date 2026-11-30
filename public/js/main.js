@@ -27,13 +27,20 @@ renderer.shadowMap.enabled = true; renderer.shadowMap.type = LOW ? THREE.PCFShad
 renderer.toneMapping = THREE.ACESFilmicToneMapping; renderer.toneMappingExposure = 1.1;
 renderer.outputColorSpace = THREE.SRGBColorSpace;
 const scene = new THREE.Scene();
-const FOV = isTouch ? 80 : 75;
+let FOV = +(localStorage.getItem('fov') || (isTouch ? 100 : 95));
+let viewMode = localStorage.getItem('view') || 'fp';      // 'fp' first person, 'tp' third person
 const camera = new THREE.PerspectiveCamera(FOV, 1, 0.05, 2000);
 camera.rotation.order = 'YXZ'; scene.add(camera);
 const envMap = new THREE.PMREMGenerator(renderer).fromScene(new RoomEnvironment(), 0.04).texture;
 const world = createWorld(scene, LOW);
 const effects = new Effects(scene);
-const vm = new ViewModel(camera, envMap); vm.setVisible(false);
+// the sword + arms live in their own little scene with a fixed FOV, drawn on top (no stretching at wide FOV)
+const vmScene = new THREE.Scene();
+const vmCam = new THREE.PerspectiveCamera(60, 1, 0.01, 10); vmScene.add(vmCam);
+vmScene.add(new THREE.HemisphereLight(0x4a5f9a, 0x101810, 1.1));
+const vmKey = new THREE.DirectionalLight(0xb7c8ff, 1.6); vmKey.position.set(-1, 2, 1); vmScene.add(vmKey);
+const vmFire = new THREE.PointLight(0xff9a50, 0, 4, 2); vmFire.position.set(0.6, 0.3, -0.6); vmScene.add(vmFire);
+const vm = new ViewModel(vmCam, envMap); vm.setVisible(false);
 const composer = new EffectComposer(renderer);
 composer.addPass(new RenderPass(scene, camera));
 composer.addPass(new UnrealBloomPass(new THREE.Vector2(1, 1), 0.5, 0.5, 0.85));
@@ -42,6 +49,7 @@ function resize() {
   const w = window.innerWidth, h = window.innerHeight;
   renderer.setSize(w, h, false); composer.setSize(LOW ? w * 0.6 : w, LOW ? h * 0.6 : h);
   camera.aspect = w / h; camera.updateProjectionMatrix();
+  vmCam.aspect = w / h; vmCam.updateProjectionMatrix();
 }
 window.addEventListener('resize', resize); resize();
 
@@ -71,7 +79,15 @@ const ui = { title: $('title'), hud: $('hud'), touch: $('touch'), play: $('play'
   status: $('status'), name: $('name'), colors: $('colors'), quality: $('quality'), feed: $('feed'), board: $('board-list'),
   online: $('online'), kd: $('kd'), hp: $('hp-fill'), dead: $('dead'), deadSub: $('dead-sub'), hint: $('hint'), abilities: $('abilities'),
   lobbyName: $('lobby-name'), copy: $('copy'), leave: $('leave'), attack: $('btn-attack'), block: $('btn-block'), finBtn: $('btn-fin'),
-  stick: $('stick'), knob: $('knob'), bars: $('bars'), hurt: $('hurt'), finPrompt: $('finprompt'), charge: $('charge'), chargeFill: $('charge-fill') };
+  stick: $('stick'), knob: $('knob'), bars: $('bars'), hurt: $('hurt'), finPrompt: $('finprompt'), charge: $('charge'), chargeFill: $('charge-fill'),
+  fov: $('fov'), fovVal: $('fov-val'), view: $('view'), flash: $('flash'), finName: $('finname'), hitmark: $('hitmark'), viewBtn: $('btn-view'),
+  crosshair: $('crosshair') };
+ui.fov.value = FOV; ui.fovVal.textContent = `${FOV}°`;
+ui.fov.oninput = () => { FOV = +ui.fov.value; ui.fovVal.textContent = `${FOV}°`; localStorage.setItem('fov', FOV); };
+ui.view.value = viewMode;
+function setView(v) { viewMode = v; localStorage.setItem('view', v); ui.view.value = v; if (playing && !cine) vm.setVisible(v === 'fp'); }
+ui.view.onchange = () => setView(ui.view.value);
+ui.viewBtn.addEventListener('pointerdown', (e) => { e.preventDefault(); setView(viewMode === 'fp' ? 'tp' : 'fp'); });
 let myColor = +(localStorage.getItem('knightColor') ?? Math.floor(Math.random() * COLORS.length));
 COLORS.forEach((c, i) => {
   const b = document.createElement('button'); b.style.background = c; if (i === myColor) b.classList.add('sel');
@@ -121,7 +137,7 @@ function connect() {
   ws.onmessage = (e) => {
     const m = JSON.parse(e.data);
     if (m.t === 'welcome') {
-      myId = m.id; playing = true; lobbyCode = m.code; vm.setVisible(true);
+      myId = m.id; playing = true; lobbyCode = m.code; vm.setVisible(viewMode === 'fp');
       ui.title.classList.add('hidden'); ui.hud.classList.remove('hidden'); if (isTouch) ui.touch.classList.remove('hidden');
       ui.lobbyName.innerHTML = m.code ? `Private lobby &middot; code <b>${m.code}</b>` : esc(m.label);
       ui.copy.classList.toggle('hidden', !m.code);
@@ -155,19 +171,61 @@ ui.copy.onclick = async () => {
 };
 
 // ---------- camera feel ----------
-let shake = 0, hurtFlash = 0;
+let shake = 0, hurtFlash = 0, hitmark = 0;
 const addShake = (s) => { shake = Math.max(shake, s); };
 
 // ---------- finisher cinematic ----------
-let cine = null;
-function startCine(aId, vId) {
-  cine = { t: 0, a: aId, v: vId, start: Math.random() < 0.5 ? 1 : -1 };
+let cine = null, flashV = 0;
+const FIN_NAMES = ['SKYBREAKER', 'TEMPEST', 'JUDGEMENT'];
+const FIN_IMPACTS = [[1.2], [1.2], [0.9, 1.45]];
+// real seconds -> cinematic seconds: normal, then slow motion through the impact, then fast follow-through (2.6 s total)
+const cineClock = (r) => (r < 1.0 ? r : r < 1.8 ? 1.0 + (r - 1.0) * 0.5 : 1.4 + (r - 1.8) * 1.5);
+function startCine(aId, vId, kind) {
+  const a = knights.get(aId), v = knights.get(vId); if (!a || !v) return;
+  cine = { t: 0, ct: 0, a: aId, v: vId, kind, side: Math.random() < 0.5 ? 1 : -1, hits: [...FIN_IMPACTS[kind]],
+    ax: a.x, az: a.z, vx: v.x, vz: v.z };
   ui.bars.classList.add('on'); document.body.classList.add('cine'); vm.setVisible(false);
-  const me = knights.get(myId); if (me) me.k.root.visible = true;
+  ui.finName.textContent = FIN_NAMES[kind]; setTimeout(() => ui.finName.classList.add('show'), 150);
 }
 function endCine() {
-  cine = null; ui.bars.classList.remove('on'); document.body.classList.remove('cine');
-  if (playing) vm.setVisible(true);
+  cine = null; ui.bars.classList.remove('on'); ui.finName.classList.remove('show'); document.body.classList.remove('cine');
+  if (playing) vm.setVisible(viewMode === 'fp');
+}
+const camLook = new THREE.Vector3();
+function updateCine(dt) {
+  cine.t += dt; cine.ct = cineClock(cine.t);
+  const a = knights.get(cine.a), v = knights.get(cine.v);
+  if (!a || !v || cine.t > 2.75) { endCine(); return; }
+  a.k.finT = cine.ct; a.k.finDriven = true; v.k.finT = cine.ct; v.k.finDriven = true;
+  if (cine.ct > 1.0) ui.finName.classList.remove('show');
+  // impacts: white flash, big shake, shockwave
+  while (cine.hits.length && cine.ct >= cine.hits[0]) {
+    cine.hits.shift(); flashV = 0.85; addShake(0.9); sfx('boom', 1); sfx('clang', 0.8);
+    effects.spawn([201, cine.vx, cine.vz, 0]); effects.ring(cine.vx, cine.vz, 0xffffff, 10, 0.5, 0.3);
+  }
+  // camera shots relative to the attacker -> victim line
+  const fx = cine.vx - cine.ax, fz = cine.vz - cine.az, len = Math.hypot(fx, fz) || 1;
+  const F = [fx / len, fz / len], R = [F[1] * cine.side, -F[0] * cine.side];
+  const mx = (cine.ax + cine.vx) / 2, mz = (cine.az + cine.vz) / 2, gy = heightAt(mx, mz), ct = cine.ct;
+  let px, py, pz, fov, cut = false;
+  if (ct < 0.9) {                       // shot 1: close-up on the attacker getting ready, slow push-in
+    const k = ct / 0.9;
+    px = cine.ax + F[0] * (3.2 - k * 0.8) + R[0] * 1.8; pz = cine.az + F[1] * (3.2 - k * 0.8) + R[1] * 1.8; py = gy + 4.0;
+    camLook.set(cine.ax, gy + 4.0 + (cine.kind === 0 ? k * 1.5 : 0), cine.az); fov = 45; cut = cine.shot !== 1; cine.shot = 1;
+  } else if (ct < 1.65) {               // shot 2: low wide side angle for the slow-motion impact
+    const k = (ct - 0.9) / 0.75;
+    px = mx + R[0] * 8.5 - F[0] * (1.5 - k * 2); pz = mz + R[1] * 8.5 - F[1] * (1.5 - k * 2); py = gy + 1.4 + k * 0.8;
+    camLook.set(mx, gy + (cine.kind === 2 ? 4.5 : 2.6), mz); fov = 58; cut = cine.shot !== 2; cine.shot = 2;
+  } else {                              // shot 3: pull back and rise over the winner
+    const k = Math.min(1, (ct - 1.65) / 0.95);
+    px = mx + R[0] * (7 + k * 4) - F[0] * (5 + k * 3); pz = mz + R[1] * (7 + k * 4) - F[1] * (5 + k * 3); py = gy + 4 + k * 5;
+    camLook.set(mx, gy + 2.2, mz); fov = 52; cut = cine.shot !== 3; cine.shot = 3;
+  }
+  if (cut) camera.position.set(px, py, pz); else camera.position.lerp(new THREE.Vector3(px, py, pz), 0.18);
+  camera.position.y = Math.max(camera.position.y, heightAt(camera.position.x, camera.position.z) + 0.8);
+  camera.fov = fov; camera.updateProjectionMatrix();
+  camera.lookAt(camLook);
+  if (shake > 0) { camera.rotation.x += (Math.random() - 0.5) * shake * 0.06; camera.rotation.y += (Math.random() - 0.5) * shake * 0.06; }
 }
 
 function onSnapshot(m) {
@@ -202,12 +260,12 @@ function onSnapshot(m) {
     if (f[0] === 200) {                                    // finisher started
       const [, , , , aId, vId, kind] = f;
       knights.get(aId)?.k.finisher('a', kind); knights.get(vId)?.k.finisher('v', kind);
-      if (aId === myId || vId === myId) startCine(aId, vId);
+      if (aId === myId || vId === myId) startCine(aId, vId, kind);
       sfx('heavy', vol); continue;
     }
     effects.spawn(f);
     const mine = f[4] === myId;
-    if (f[0] === 152) { sfx('hit', vol); if (mine) { vm.recoil(f[3] ? 1 : 0.6); addShake(f[3] ? 0.35 : 0.15); } }
+    if (f[0] === 152) { sfx('hit', vol); if (mine) { vm.recoil(f[3] ? 1 : 0.6); addShake(f[3] ? 0.35 : 0.15); hitmark = 1; } }
     else if (f[0] === 151) { sfx('clang', vol); if (mine) { vm.recoil(1.2); addShake(0.2); } }
     else if (f[0] === 150) { sfx('clang', vol); sfx('boom', vol * 0.6); if (mine) addShake(0.3); }
     else if (f[0] === 201) { sfx('boom', vol); if (mine) addShake(0.6); }
@@ -254,6 +312,7 @@ addEventListener('keydown', (e) => {
   if (!keys[e.code] && playing) {
     if (e.code === 'Space') { pressAttack(); e.preventDefault(); }
     if (e.code === 'KeyF') finQueued = true;
+    if (e.code === 'KeyV') setView(viewMode === 'fp' ? 'tp' : 'fp');
     const n = ['Digit1', 'Digit2', 'Digit3', 'Digit4'].indexOf(e.code); if (n >= 0) castQueued = n;
   }
   keys[e.code] = true;
@@ -349,45 +408,48 @@ function frame() {
   requestAnimationFrame(frame);
   const dt = Math.min(clock.getDelta(), 0.05), time = clock.elapsedTime, now = performance.now();
   localCd -= dt; if (charging >= 0) charging += dt;
+  shake = Math.max(0, shake - dt * 2);
+  if (cine) updateCine(dt);                              // drives the finisher animations + cinematic camera
   for (const [id, e] of knights) {
     const s = sample(e.buf, now - (id === myId ? 60 : 110)); if (!s) continue;
     e.k.place(s.x, heightAt(s.x, s.z), s.z, id === myId && !cine ? camYaw : s.yaw, dt);
     e.k.update(dt, time);
-    if (id === myId) { myPos = { x: s.x, z: s.z }; mySpeed = e.k.speed; e.k.root.visible = !!cine; }
+    if (id === myId) { myPos = { x: s.x, z: s.z }; mySpeed = e.k.speed; e.k.root.visible = !!cine || viewMode === 'tp'; }
   }
   world.update(time, dt); effects.update(dt);
 
   // HUD feedback
   hurtFlash = Math.max(0, hurtFlash - dt * 2.5); ui.hurt.style.opacity = hurtFlash;
+  flashV = Math.max(0, flashV - dt * 3); ui.flash.style.opacity = flashV;
+  hitmark = Math.max(0, hitmark - dt * 4); ui.hitmark.style.opacity = hitmark;
   const chargeK = charging >= 0 ? Math.min(1, charging / HEAVY_HOLD) : 0;
   ui.charge.style.opacity = charging > 0.1 ? 1 : 0; ui.chargeFill.style.width = `${chargeK * 100}%`;
   const ft = playing && !cine ? finisherTarget() : null;
   ui.finPrompt.classList.toggle('hidden', !ft || isTouch); ui.finBtn.classList.toggle('hidden', !ft);
 
-  shake = Math.max(0, shake - dt * 2);
-  if (cine) {                                            // cinematic orbit around both knights
-    cine.t += dt;
-    const a = knights.get(cine.a), v = knights.get(cine.v);
-    if (!a || !v || cine.t > 2.3) endCine();
-    else {
-      const cx = (a.k.root.position.x + v.k.root.position.x) / 2, cz = (a.k.root.position.z + v.k.root.position.z) / 2;
-      const ang = Math.atan2(v.k.root.position.x - a.k.root.position.x, v.k.root.position.z - a.k.root.position.z) + cine.start * (1.3 + cine.t * 0.5);
-      const r = 7.5 - cine.t * 1.2, cy = heightAt(cx, cz);
-      camGoal.set(cx + Math.sin(ang) * r, cy + 3.2 + cine.t * 0.4, cz + Math.cos(ang) * r);
-      camera.position.lerp(camGoal, cine.t < 0.05 ? 1 : 0.12);
-      camera.fov = THREE.MathUtils.lerp(camera.fov, 48, 0.08); camera.updateProjectionMatrix();
-      camera.lookAt(cx, cy + 2.4, cz);
-    }
-  } else if (playing && myPos) {                         // first person
-    bob += dt * (2 + mySpeed * 1.1);
-    const amp = Math.min(1, mySpeed / 8), gy = heightAt(myPos.x, myPos.z);
-    const me = knights.get(myId), big = me && (me.status & 256) ? 1.5 : 1;
-    camera.position.set(myPos.x + Math.sin(camYaw) * 0.25, gy + 4.45 * big + Math.abs(Math.sin(bob)) * 0.12 * amp, myPos.z + Math.cos(camYaw) * 0.25);
-    camera.rotation.set(camPitch + (Math.random() - 0.5) * shake * 0.08, camYaw + Math.PI + (Math.random() - 0.5) * shake * 0.08, Math.sin(bob * 0.5) * 0.01 * amp);
-    const fovGoal = FOV - chargeK * 8 + (me && (me.status & 2) ? 8 : 0);
+  const me = knights.get(myId);
+  if (cine) { /* camera already placed by updateCine */ }
+  else if (playing && myPos) {
+    const gy = heightAt(myPos.x, myPos.z), big = me && (me.status & 256) ? 1.5 : 1, amp = Math.min(1, mySpeed / 8);
+    const fovGoal = FOV - chargeK * 10 + (me && (me.status & 2) ? 8 : 0);
     camera.fov = THREE.MathUtils.lerp(camera.fov, fovGoal, 0.15); camera.updateProjectionMatrix();
+    const jx = (Math.random() - 0.5) * shake * 0.08, jy = (Math.random() - 0.5) * shake * 0.08;
+    if (viewMode === 'fp') {                             // first person
+      bob += dt * (2 + mySpeed * 1.1);
+      camera.position.set(myPos.x + Math.sin(camYaw) * 0.25, gy + 4.45 * big + Math.abs(Math.sin(bob)) * 0.09 * amp, myPos.z + Math.cos(camYaw) * 0.25);
+      camera.rotation.set(camPitch + jx, camYaw + Math.PI + jy, Math.sin(bob * 0.5) * 0.008 * amp);
+      vm.update(dt, time, mySpeed, isBlocking() && charging < 0, chargeK);
+      vmFire.intensity = me && (me.status & 4) ? 2 : 0;    // Rage makes your sword hand glow
+    } else {                                             // third person, over the shoulder
+      const dist = 9 * big, pitch = Math.max(-0.5, Math.min(1.0, -camPitch + 0.25));
+      const tx = myPos.x - Math.cos(camYaw) * 1.6, tz = myPos.z + Math.sin(camYaw) * 1.6, ty = gy + 4.6 * big;
+      camGoal.set(tx - Math.sin(camYaw) * Math.cos(pitch) * dist, ty + Math.sin(pitch) * dist, tz - Math.cos(camYaw) * Math.cos(pitch) * dist);
+      camGoal.y = Math.max(camGoal.y, heightAt(camGoal.x, camGoal.z) + 1.2);
+      camera.position.lerp(camGoal, 0.4);
+      camera.lookAt(tx + Math.sin(camYaw) * 8, ty + Math.sin(camPitch) * 8, tz + Math.cos(camYaw) * 8);
+      camera.rotation.x += jx; camera.rotation.y += jy;
+    }
     world.follow(myPos.x, gy, myPos.z);
-    vm.update(dt, time, mySpeed, isBlocking() && charging < 0, chargeK);
   } else {                                               // title screen: slow orbit over the battlefield
     const a = time * 0.05; target.set(0, heightAt(0, 0) + 6, 0);
     camera.position.set(Math.sin(a) * 70, target.y + 26, Math.cos(a) * 70); camera.lookAt(target);
@@ -395,5 +457,8 @@ function frame() {
     world.follow(0, target.y, 0);
   }
   composer.render();
+  if (playing && !cine && viewMode === 'fp' && me && me.alive) {   // sword + arms on top
+    renderer.autoClear = false; renderer.clearDepth(); renderer.render(vmScene, vmCam); renderer.autoClear = true;
+  }
 }
 frame();

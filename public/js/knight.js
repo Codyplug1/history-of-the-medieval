@@ -93,6 +93,7 @@ export class Knight {
     this.bubble.position.y = 3; this.bubble.visible = false; this.root.add(this.bubble);
 
     this.phase = 0; this.attackT = -1; this.hurtT = -1; this.deadT = -1; this.exprT = 0; this.flash = 0;
+    this.finT = -1; this.finDriven = false; this.atkType = 2;
     this.prev = new THREE.Vector3(); this.speed = 0; this.status = 0; this.scaleNow = 1; this.lift = 0;
     this.tint = new THREE.Color();
   }
@@ -127,7 +128,7 @@ export class Knight {
   finisher(role, kind) { this.finT = 0; this.finRole = role; this.finKind = kind; this.setFace(role === 'a' ? 'smirk' : 'scared', 2.2); }
   hurt(hp) { this.hurtT = 0; this.flash = 1; this.setFace('scared', 0.6); this.drawTag(hp); }
   die() { this.deadT = 0; this.tag.visible = false; this.setFace('scared', 99); }
-  respawn(hp) { this.deadT = -1; this.finT = -1; this.root.rotation.x = 0; this.root.rotation.z = 0; this.body.position.z = 0; this.tag.visible = !this.isMe; this.setFace('cool', 0); this.drawTag(hp); }
+  respawn(hp) { this.deadT = -1; this.finT = -1; this.root.rotation.x = 0; this.root.rotation.z = 0; this.body.position.set(0, 0, 0); this.tag.visible = !this.isMe; this.setFace('cool', 0); this.drawTag(hp); }
   dispose(scene) { scene.remove(this.root); this.tagTex.dispose(); }
 
   place(x, y, z, yaw, dt) {
@@ -160,32 +161,53 @@ export class Knight {
       }
       if (k >= 1) this.attackT = -1;
     }
-    if (this.finT >= 0 && this.finT !== undefined) {          // finishing moves
-      this.finT += dt; const t = this.finT;
+    let off = null, spinZ = 0, tipX = 0;
+    if (this.finT >= 0 && this.finT !== undefined) {          // finishing moves (time = cinematic clock, impact around 1.2)
+      if (!this.finDriven) this.finT += dt;
+      this.finDriven = false;
+      const t = this.finT, L = THREE.MathUtils.lerp, seg = (a, b) => ease((t - a) / (b - a));
+      p.legL = p.legR = 0;
       if (this.finRole === 'a') {
-        if (this.finKind === 0) {                  // overhead slam
-          if (t < 0.6) { const w = ease(t / 0.6); p.armLx = THREE.MathUtils.lerp(-0.9, -3.1, w); p.armLz = 0.3; p.y += 0.3 * w; }
-          else { const w = ease((t - 0.6) / 0.25); p.armLx = THREE.MathUtils.lerp(-3.1, -0.6, w); p.y -= 0.5 * w; p.rotX = 0.25 * w; }
-        } else if (this.finKind === 1) {           // spin slash
-          const w = ease(Math.min(1, t / 0.9)); p.rotY = w * Math.PI * 2; p.armLx = -1.55; p.armLz = 1.3; p.armRz = -1.2; p.y += 0.4 * bump(w);
-        } else {                                   // thrust
-          if (t < 0.5) { const w = ease(t / 0.5); p.armLx = -1.5; p.armLz = 0.5; p.rotY = 0.6 * w; this.body.position.z = -0.4 * w; }
-          else { const w = ease((t - 0.5) / 0.2); p.armLx = -1.57; p.armLz = 0.05; p.rotY = 0.6 - 0.6 * w; }
+        if (this.finKind === 0) {                  // SKYBREAKER: leap high, slam down
+          const crouch = seg(0, 0.45) * (1 - seg(0.45, 0.6)), up = seg(0.5, 1.0) * (1 - seg(1.0, 1.2));
+          p.y += -0.6 * crouch + 4.2 * up - 0.4 * seg(1.15, 1.25) * (1 - seg(1.8, 2.4));
+          p.armLx = L(L(-0.9, -0.2, crouch), -3.1, seg(0.45, 0.95)); if (t > 1.0) p.armLx = L(-3.1, -0.5, seg(1.0, 1.2));
+          p.armLz = 0.3; p.armRx = -1.2 * up; p.rotX = 0.35 * seg(1.0, 1.2) * (1 - seg(1.8, 2.4));
+          p.legL = p.legR = -0.9 * crouch + 0.5 * up;
+        } else if (this.finKind === 1) {           // TEMPEST: wind up, double spin, final slash
+          const wind = seg(0, 0.6), spin = seg(0.6, 1.2);
+          p.rotY = -0.9 * wind * (1 - spin) + spin * Math.PI * 4;
+          p.armLx = -1.55; p.armLz = L(0.4, 1.4, wind); p.armRz = -1.3 * spin; p.y += 0.6 * bump(spin);
+          if (t > 1.2) { p.armLz = L(1.4, -0.4, seg(1.2, 1.35)); }
+        } else {                                   // JUDGEMENT: uppercut, leap, overhead slam
+          const low = seg(0, 0.6) * (1 - seg(0.6, 0.9)), up = seg(0.95, 1.35) * (1 - seg(1.45, 1.7));
+          p.y += -0.7 * low + 0.8 * seg(0.6, 0.9) * (1 - seg(0.9, 1.0)) + 4.5 * up;
+          p.armLx = t < 0.9 ? L(0.4, -3.0, seg(0.6, 0.9)) : t < 1.35 ? -3.1 : L(-3.1, -0.4, seg(1.35, 1.5));
+          p.armLz = 0.25; p.legL = p.legR = -0.8 * low; p.rotX = 0.3 * seg(1.35, 1.5) * (1 - seg(2.0, 2.5));
         }
-        p.legL = p.legR = 0;
-      } else {                                     // victim: staggers, drops to the knees, falls
-        const kneel = ease((t - 0.35) / 0.4);
-        p.rotX = -0.25 * bump(Math.min(1, t / 0.35)) + 0.35 * kneel; p.y -= 1.0 * kneel;
-        p.legL = p.legR = -1.4 * kneel; p.armLx = 0.3; p.armRx = 0.3 + 0.4 * kneel;
-        if (t > 1.2) this.root.rotation.z = -1.5 * ease((t - 1.2) / 0.5);
-        if (t > 0.85 && t < 0.95) this.flash = 1;
+      } else {                                     // the victim
+        if (this.finKind === 0) {                  // looks up, gets crushed, falls flat
+          p.rotX = -0.35 * seg(0, 0.6);
+          if (t > 1.2) { const k = seg(1.2, 1.3); p.y -= 1.1 * k; p.legL = p.legR = -1.4 * k; p.rotX = L(-0.35, 0.3, k); tipX = 1.45 * seg(1.5, 2.1); }
+        } else if (this.finKind === 1) {           // launched sideways, spinning
+          p.rotX = -0.2 * seg(0, 0.5);
+          const fly = seg(1.2, 2.0); off = [7 * fly, 3.2 * bump(fly), -1.5 * fly]; spinZ = fly * Math.PI * 3.5 + (t > 2.0 ? 0 : 0);
+          if (t > 2.0) { spinZ = Math.PI * 3.5; tipX = 0; }
+        } else {                                   // launched up by the uppercut, slammed down
+          const rise = seg(0.9, 1.4), slam = seg(1.45, 1.6);
+          off = [0, 5.5 * rise * (1 - slam), -1.0 * rise]; tipX = -1.2 * rise + 2.6 * slam;
+          p.armLx = 0.6 * rise; p.armRx = 0.6 * rise;
+        }
+        p.armLx = Math.max(p.armLx, 0.2); p.armRx = Math.max(p.armRx, 0.2);
       }
-      if (t > 2.0) { this.finT = -1; this.body.position.z = 0; }
+      if (t > 2.65 && this.finRole === 'a') this.finT = -1;
     }
     if (this.hurtT >= 0) { this.hurtT += dt; p.rotX -= 0.3 * bump(this.hurtT / 0.3); if (this.hurtT > 0.3) this.hurtT = -1; }
-    if (this.deadT >= 0) { this.deadT += dt; this.root.rotation.x = -Math.PI / 2 * ease(this.deadT / 0.5); p.legL = p.legR = 0; p.armLx = -0.3; p.armRx = 0; }
+    const finVictim = this.finT >= 0 && this.finRole === 'v';
+    if (this.deadT >= 0 && !finVictim) { this.deadT += dt; this.root.rotation.x = -Math.PI / 2 * ease(this.deadT / 0.5); p.legL = p.legR = 0; p.armLx = -0.3; p.armRx = 0; }
 
-    this.body.position.y = p.y; this.body.rotation.set(p.rotX, p.rotY, 0);
+    this.body.position.set(off ? off[0] : 0, p.y + (off ? off[1] : 0), off ? off[2] : 0);
+    this.body.rotation.set(p.rotX + tipX, p.rotY, spinZ);
     this.armL.rotation.set(p.armLx, 0, p.armLz); this.armR.rotation.set(p.armRx, 0, p.armRz);
     this.legL.rotation.x = p.legL; this.legR.rotation.x = p.legR;
 

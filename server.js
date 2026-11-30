@@ -151,8 +151,8 @@ class Room {
     const t = this.nearestInFront(p, 4.2, 0.9);
     if (!t || t.hp > 30 || t.fin) return false;
     const [fx_, fz_] = fwd(p), kind = Math.floor(Math.random() * 3);
-    p.fin = { role: 'a', other: t, t: 1.9 }; t.fin = { role: 'v', other: p, t: 1.9 };
-    p.st.fin = 1.9; t.st.fin = 1.9; p.vel = t.vel = null; p.blocking = t.blocking = false; p.st.invis = 0;
+    p.fin = { role: 'a', other: t, t: 2.6 }; t.fin = { role: 'v', other: p, t: 2.6 };
+    p.st.fin = 2.6; t.st.fin = 2.6; p.vel = t.vel = null; p.blocking = t.blocking = false; p.st.invis = 0;
     t.x = p.x + fx_ * 2.4; t.z = p.z + fz_ * 2.4; t.yaw = p.yaw + Math.PI;
     this.fx.push([200, +p.x.toFixed(2), +p.z.toFixed(2), +p.yaw.toFixed(3), p.id, t.id, kind]);
     return true;
