@@ -1,4 +1,4 @@
-// Knight: Aura Arena - browser client (PC, Chromebook, phone/tablet).
+// Knight: Aura Arena - browser client. First-person sword combat, finishers, lobbies, PC + Chromebook + phone.
 import * as THREE from 'three';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js';
@@ -10,6 +10,7 @@ import { ABILITIES } from '/shared/abilities.js';
 import { createWorld } from './world.js';
 import { Knight, COLORS } from './knight.js';
 import { Effects } from './effects.js';
+import { ViewModel } from './viewmodel.js';
 
 // ---------- device + quality ----------
 const isTouch = matchMedia('(pointer: coarse)').matches || 'ontouchstart' in window;
@@ -26,19 +27,20 @@ renderer.shadowMap.enabled = true; renderer.shadowMap.type = LOW ? THREE.PCFShad
 renderer.toneMapping = THREE.ACESFilmicToneMapping; renderer.toneMappingExposure = 1.1;
 renderer.outputColorSpace = THREE.SRGBColorSpace;
 const scene = new THREE.Scene();
-const camera = new THREE.PerspectiveCamera(isTouch ? 68 : 60, 1, 0.1, 2000);
+const FOV = isTouch ? 80 : 75;
+const camera = new THREE.PerspectiveCamera(FOV, 1, 0.05, 2000);
+camera.rotation.order = 'YXZ'; scene.add(camera);
 const envMap = new THREE.PMREMGenerator(renderer).fromScene(new RoomEnvironment(), 0.04).texture;
 const world = createWorld(scene, LOW);
 const effects = new Effects(scene);
+const vm = new ViewModel(camera, envMap); vm.setVisible(false);
 const composer = new EffectComposer(renderer);
 composer.addPass(new RenderPass(scene, camera));
-const bloom = new UnrealBloomPass(new THREE.Vector2(1, 1), 0.5, 0.5, 0.85);
-composer.addPass(bloom);
+composer.addPass(new UnrealBloomPass(new THREE.Vector2(1, 1), 0.5, 0.5, 0.85));
 composer.addPass(new OutputPass());
 function resize() {
   const w = window.innerWidth, h = window.innerHeight;
   renderer.setSize(w, h, false); composer.setSize(LOW ? w * 0.6 : w, LOW ? h * 0.6 : h);
-  bloom.resolution.set(LOW ? w / 2 : w, LOW ? h / 2 : h);
   camera.aspect = w / h; camera.updateProjectionMatrix();
 }
 window.addEventListener('resize', resize); resize();
@@ -49,14 +51,17 @@ function sfx(type, vol = 1) {
   if (!actx || vol < 0.03) return;
   const t = actx.currentTime, g = actx.createGain(); g.connect(actx.destination);
   const osc = (f0, f1, dur, wave = 'sine') => { const o = actx.createOscillator(); o.type = wave; o.frequency.setValueAtTime(f0, t); o.frequency.exponentialRampToValueAtTime(f1, t + dur); o.connect(g); o.start(t); o.stop(t + dur + 0.05); };
-  if (type === 'swing') {
-    const len = actx.sampleRate * 0.25, b = actx.createBuffer(1, len, actx.sampleRate), d = b.getChannelData(0);
+  const noise = (dur, f0, f1, q = 1) => {
+    const len = actx.sampleRate * dur, b = actx.createBuffer(1, len, actx.sampleRate), d = b.getChannelData(0);
     for (let i = 0; i < len; i++) d[i] = (Math.random() * 2 - 1) * Math.sin((i / len) * Math.PI);
-    const n = actx.createBufferSource(), f = actx.createBiquadFilter(); f.type = 'bandpass';
-    f.frequency.setValueAtTime(600, t); f.frequency.exponentialRampToValueAtTime(2500, t + 0.2);
-    n.buffer = b; n.connect(f); f.connect(g); g.gain.value = 0.35 * vol; n.start(t);
-  } else if (type === 'hit') { for (const fr of [820, 1230, 1710]) osc(fr, fr, 0.35, 'triangle'); g.gain.setValueAtTime(0.18 * vol, t); g.gain.exponentialRampToValueAtTime(0.001, t + 0.35); }
-  else if (type === 'boom') { osc(120, 35, 0.55); g.gain.setValueAtTime(0.5 * vol, t); g.gain.exponentialRampToValueAtTime(0.001, t + 0.6); }
+    const n = actx.createBufferSource(), f = actx.createBiquadFilter(); f.type = 'bandpass'; f.Q.value = q;
+    f.frequency.setValueAtTime(f0, t); f.frequency.exponentialRampToValueAtTime(f1, t + dur); n.buffer = b; n.connect(f); f.connect(g); n.start(t);
+  };
+  if (type === 'swing') { noise(0.22, 500, 2600); g.gain.value = 0.4 * vol; }
+  else if (type === 'heavy') { noise(0.35, 250, 1800); g.gain.value = 0.55 * vol; }
+  else if (type === 'hit') { noise(0.12, 900, 300, 0.7); osc(160, 60, 0.15); g.gain.setValueAtTime(0.55 * vol, t); g.gain.exponentialRampToValueAtTime(0.001, t + 0.2); }
+  else if (type === 'clang') { for (const fr of [820, 1230, 1710, 2380]) osc(fr, fr * 0.98, 0.5, 'triangle'); g.gain.setValueAtTime(0.16 * vol, t); g.gain.exponentialRampToValueAtTime(0.001, t + 0.5); }
+  else if (type === 'boom') { osc(120, 32, 0.6); g.gain.setValueAtTime(0.55 * vol, t); g.gain.exponentialRampToValueAtTime(0.001, t + 0.65); }
   else if (type === 'cast') { osc(500, 1400, 0.25); g.gain.setValueAtTime(0.12 * vol, t); g.gain.exponentialRampToValueAtTime(0.001, t + 0.3); }
 }
 
@@ -65,7 +70,8 @@ const $ = (id) => document.getElementById(id);
 const ui = { title: $('title'), hud: $('hud'), touch: $('touch'), play: $('play'), create: $('create'), join: $('join'), code: $('code'),
   status: $('status'), name: $('name'), colors: $('colors'), quality: $('quality'), feed: $('feed'), board: $('board-list'),
   online: $('online'), kd: $('kd'), hp: $('hp-fill'), dead: $('dead'), deadSub: $('dead-sub'), hint: $('hint'), abilities: $('abilities'),
-  lobbyName: $('lobby-name'), copy: $('copy'), leave: $('leave'), attack: $('btn-attack'), stick: $('stick'), knob: $('knob') };
+  lobbyName: $('lobby-name'), copy: $('copy'), leave: $('leave'), attack: $('btn-attack'), block: $('btn-block'), finBtn: $('btn-fin'),
+  stick: $('stick'), knob: $('knob'), bars: $('bars'), hurt: $('hurt'), finPrompt: $('finprompt'), charge: $('charge'), chargeFill: $('charge-fill') };
 let myColor = +(localStorage.getItem('knightColor') ?? Math.floor(Math.random() * COLORS.length));
 COLORS.forEach((c, i) => {
   const b = document.createElement('button'); b.style.background = c; if (i === myColor) b.classList.add('sel');
@@ -79,8 +85,8 @@ const urlCode = new URLSearchParams(location.search).get('code');
 if (urlCode) { ui.code.value = urlCode.toUpperCase().slice(0, 5); ui.status.textContent = `Invite code ${ui.code.value} filled in. Press JOIN WITH CODE.`; }
 ui.code.addEventListener('input', () => { ui.code.value = ui.code.value.toUpperCase().replace(/[^A-Z0-9]/g, ''); });
 
-// ability bar (also tappable on phones)
-let castQueued = -1, attackQueued = false;
+// ability bar (tappable on phones)
+let castQueued = -1;
 const slots = [0, 1, 2, 3].map((i) => {
   const d = document.createElement('div'); d.className = 'ab';
   d.innerHTML = `<div class="key">${i + 1}</div><div class="ic"></div><div class="nm"></div><div class="cd"></div><div class="cdt"></div>`;
@@ -99,23 +105,23 @@ function updateAbilityBar(ab, cds) {
 }
 
 // ---------- networking + lobbies ----------
-let ws = null, myId = null, playing = false, lobbyCode = null;
+let ws = null, myId = null, playing = false, lobbyCode = null, myPos = null;
 const knights = new Map();
 const setButtons = (on) => { ui.play.disabled = ui.create.disabled = ui.join.disabled = !on; ui.play.textContent = on ? 'PLAY' : 'CONNECTING…'; };
-function clearWorld() { for (const e of knights.values()) e.k.dispose(scene); knights.clear(); effects.projectiles([]); myPos = null; }
+function clearWorld() { for (const e of knights.values()) e.k.dispose(scene); knights.clear(); effects.projectiles([]); myPos = null; endCine(); }
 function toTitle(msg = '') {
-  playing = false; clearWorld();
+  playing = false; clearWorld(); vm.setVisible(false);
   ui.hud.classList.add('hidden'); ui.touch.classList.add('hidden'); ui.title.classList.remove('hidden');
   ui.status.textContent = msg; document.exitPointerLock?.();
 }
 function connect() {
   ws = new WebSocket(`${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.host}`);
-  ws.onopen = () => { setButtons(true); if (!playing) ui.status.textContent = ui.status.textContent.startsWith('Invite') ? ui.status.textContent : ''; };
+  ws.onopen = () => { setButtons(true); if (!playing && !ui.status.textContent.startsWith('Invite')) ui.status.textContent = ''; };
   ws.onclose = () => { setButtons(false); if (playing) toTitle('Lost connection to the server. Reconnecting…'); else ui.status.textContent = 'Connecting to the server… (a sleeping server can take up to a minute to wake up)'; setTimeout(connect, 2000); };
   ws.onmessage = (e) => {
     const m = JSON.parse(e.data);
     if (m.t === 'welcome') {
-      myId = m.id; playing = true; lobbyCode = m.code;
+      myId = m.id; playing = true; lobbyCode = m.code; vm.setVisible(true);
       ui.title.classList.add('hidden'); ui.hud.classList.remove('hidden'); if (isTouch) ui.touch.classList.remove('hidden');
       ui.lobbyName.innerHTML = m.code ? `Private lobby &middot; code <b>${m.code}</b>` : esc(m.label);
       ui.copy.classList.toggle('hidden', !m.code);
@@ -148,9 +154,25 @@ ui.copy.onclick = async () => {
   setTimeout(() => (ui.copy.textContent = 'Copy invite link'), 1500);
 };
 
+// ---------- camera feel ----------
+let shake = 0, hurtFlash = 0;
+const addShake = (s) => { shake = Math.max(shake, s); };
+
+// ---------- finisher cinematic ----------
+let cine = null;
+function startCine(aId, vId) {
+  cine = { t: 0, a: aId, v: vId, start: Math.random() < 0.5 ? 1 : -1 };
+  ui.bars.classList.add('on'); document.body.classList.add('cine'); vm.setVisible(false);
+  const me = knights.get(myId); if (me) me.k.root.visible = true;
+}
+function endCine() {
+  cine = null; ui.bars.classList.remove('on'); document.body.classList.remove('cine');
+  if (playing) vm.setVisible(true);
+}
+
 function onSnapshot(m) {
   const now = performance.now(), seen = new Set();
-  for (const [id, x, z, yaw, hp, alive, swings, kills, deaths, name, bot, color, respawn, status, ab, cds] of m.p) {
+  for (const [id, x, z, yaw, hp, alive, swings, kills, deaths, name, bot, color, respawn, status, ab, cds, swingType] of m.p) {
     seen.add(id);
     let e = knights.get(id);
     if (!e) {
@@ -160,22 +182,36 @@ function onSnapshot(m) {
     }
     e.buf.push({ t: now, x, z, yaw }); if (e.buf.length > 12) e.buf.shift();
     const dist = myPos ? Math.hypot(x - myPos.x, z - myPos.z) : 99;
-    if (swings > e.swings) { e.k.attack(); sfx('swing', 1 - dist / 40); }
-    if (hp < e.hp && alive) { e.k.hurt(hp); sfx('hit', 1 - dist / 40); } else if (hp !== e.hp) e.k.drawTag(hp);
+    if (swings > e.swings) { e.k.attack(swingType); if (id !== myId) sfx(swingType === 3 ? 'heavy' : 'swing', 1 - dist / 40); }
+    if (hp < e.hp && alive) {
+      e.k.hurt(hp);
+      if (id === myId) { hurtFlash = 1; addShake(e.hp - hp >= 30 ? 0.5 : 0.25); }
+    } else if (hp !== e.hp) e.k.drawTag(hp);
     if (!alive && e.alive) e.k.die();
     if (alive && !e.alive) e.k.respawn(hp);
     if (kills > e.kills) e.k.setFace('smirk', 1.2);
     if (status !== e.status) e.k.setStatus(status);
     if (id === myId) updateAbilityBar(ab, cds);
-    Object.assign(e, { hp, alive, swings, kills, deaths, name, bot, respawn, status });
+    Object.assign(e, { hp, alive, swings, kills, deaths, name, bot, respawn, status, x, z });
   }
   for (const [id, e] of knights) if (!seen.has(id)) { e.k.dispose(scene); knights.delete(id); }
   for (const ev of m.ev) addFeed(ev);
   effects.projectiles(m.pr || []);
   for (const f of m.fx || []) {
+    const d = myPos ? Math.hypot(f[1] - myPos.x, f[2] - myPos.z) : 99, vol = 1 - d / 45;
+    if (f[0] === 200) {                                    // finisher started
+      const [, , , , aId, vId, kind] = f;
+      knights.get(aId)?.k.finisher('a', kind); knights.get(vId)?.k.finisher('v', kind);
+      if (aId === myId || vId === myId) startCine(aId, vId);
+      sfx('heavy', vol); continue;
+    }
     effects.spawn(f);
-    const d = myPos ? Math.hypot(f[1] - myPos.x, f[2] - myPos.z) : 99;
-    sfx(f[0] >= 100 || [1, 2, 6, 9, 13, 15, 16].includes(f[0]) ? 'boom' : 'cast', 1 - d / 50);
+    const mine = f[4] === myId;
+    if (f[0] === 152) { sfx('hit', vol); if (mine) { vm.recoil(f[3] ? 1 : 0.6); addShake(f[3] ? 0.35 : 0.15); } }
+    else if (f[0] === 151) { sfx('clang', vol); if (mine) { vm.recoil(1.2); addShake(0.2); } }
+    else if (f[0] === 150) { sfx('clang', vol); sfx('boom', vol * 0.6); if (mine) addShake(0.3); }
+    else if (f[0] === 201) { sfx('boom', vol); if (mine) addShake(0.6); }
+    else sfx(f[0] >= 100 || [1, 2, 6, 9, 13, 15, 16].includes(f[0]) ? 'boom' : 'cast', vol);
   }
   updateBoard(m.h);
 }
@@ -192,37 +228,59 @@ function updateBoard(humans) {
   const me = knights.get(myId);
   if (me) {
     ui.kd.innerHTML = `${me.kills} kills &middot; ${me.deaths} deaths`; ui.hp.style.width = `${me.hp}%`;
-    ui.dead.classList.toggle('hidden', me.alive);
+    ui.dead.classList.toggle('hidden', me.alive || !!cine);
     if (!me.alive) ui.deadSub.textContent = `Respawning in ${Math.ceil(me.respawn || 0)}…`;
   }
 }
 
-// ---------- controls: keyboard + mouse ----------
+// ---------- combat input ----------
+const HEAVY_HOLD = 0.4;
+let charging = -1, blockHeld = false, finQueued = false, lightQueued = false, heavyQueued = false, localCd = 0, combo = 0;
+function pressAttack() { if (playing && charging < 0) charging = 0; }
+function releaseAttack() {
+  if (charging < 0) return;
+  const heavy = charging >= HEAVY_HOLD; charging = -1;
+  if (localCd > 0 || cine) return;
+  const me = knights.get(myId); if (!me || !me.alive || (me.status & (32 | 2048 | 4096))) return;
+  if (heavy) { heavyQueued = true; localCd = 1.0; vm.swing(3); sfx('heavy'); }
+  else { lightQueued = true; localCd = 0.48; combo = (combo + 1) % 3; vm.swing(combo); sfx('swing'); }
+}
+
+// keyboard + mouse
 const keys = {};
-let camYaw = 0, camPitch = 0.32, locked = false;
+let camYaw = 0, camPitch = 0, locked = false;
 addEventListener('keydown', (e) => {
   if (e.target === ui.name || e.target === ui.code) return;
+  if (!keys[e.code] && playing) {
+    if (e.code === 'Space') { pressAttack(); e.preventDefault(); }
+    if (e.code === 'KeyF') finQueued = true;
+    const n = ['Digit1', 'Digit2', 'Digit3', 'Digit4'].indexOf(e.code); if (n >= 0) castQueued = n;
+  }
   keys[e.code] = true;
-  if (!playing) return;
-  if (e.code === 'Space') { attackQueued = true; e.preventDefault(); }
-  const n = ['Digit1', 'Digit2', 'Digit3', 'Digit4'].indexOf(e.code); if (n >= 0) castQueued = n;
 });
-addEventListener('keyup', (e) => { keys[e.code] = false; });
+addEventListener('keyup', (e) => { keys[e.code] = false; if (e.code === 'Space') releaseAttack(); });
 document.addEventListener('pointerlockchange', () => { locked = document.pointerLockElement === canvas; ui.hint.style.opacity = locked ? 0.25 : 0.8; });
-canvas.addEventListener('mousedown', () => { if (!playing || isTouch) return; if (!locked) canvas.requestPointerLock?.(); else attackQueued = true; });
+canvas.addEventListener('contextmenu', (e) => e.preventDefault());
+canvas.addEventListener('mousedown', (e) => {
+  if (!playing || isTouch) return;
+  if (!locked) { canvas.requestPointerLock?.(); return; }
+  if (e.button === 0) pressAttack();
+  if (e.button === 2) blockHeld = true;
+});
+addEventListener('mouseup', (e) => { if (e.button === 0) releaseAttack(); if (e.button === 2) blockHeld = false; });
 addEventListener('mousemove', (e) => {
-  if (!locked) return;
-  camYaw -= e.movementX * 0.0025; camPitch = Math.max(-0.1, Math.min(1.1, camPitch + e.movementY * 0.002));
+  if (!locked || cine) return;
+  camYaw -= e.movementX * 0.0022; camPitch = Math.max(-1.2, Math.min(1.2, camPitch - e.movementY * 0.0022));
 });
 
-// ---------- controls: touch (left thumb joystick, right thumb camera) ----------
-let stickId = null, stickOrigin = null, stickVec = { x: 0, y: 0 }, lookId = null, lookLast = null;
+// touch: left thumb joystick, right thumb look, buttons
+let stickId = null, stickOrigin = null, stickVec = { x: 0, y: 0 }, lookId = null, lookLast = null, touchBlock = false;
 canvas.addEventListener('pointerdown', (e) => {
   if (!playing || e.pointerType === 'mouse') return;
   if (e.clientX < window.innerWidth * 0.45 && stickId === null) {
     stickId = e.pointerId; stickOrigin = { x: e.clientX, y: e.clientY };
-    ui.stick.style.left = `${e.clientX}px`; ui.stick.style.top = `${e.clientY}px`; ui.stick.style.bottom = 'auto';
-    ui.stick.style.transform = 'translate(-50%, -50%)'; ui.stick.classList.add('on');
+    Object.assign(ui.stick.style, { left: `${e.clientX}px`, top: `${e.clientY}px`, bottom: 'auto', transform: 'translate(-50%, -50%)' });
+    ui.stick.classList.add('on');
   } else if (lookId === null) { lookId = e.pointerId; lookLast = { x: e.clientX, y: e.clientY }; }
 });
 canvas.addEventListener('pointermove', (e) => {
@@ -230,8 +288,8 @@ canvas.addEventListener('pointermove', (e) => {
     let dx = e.clientX - stickOrigin.x, dy = e.clientY - stickOrigin.y; const d = Math.hypot(dx, dy), max = 55;
     if (d > max) { dx *= max / d; dy *= max / d; }
     stickVec = { x: dx / max, y: dy / max }; ui.knob.style.transform = `translate(${dx}px, ${dy}px)`;
-  } else if (e.pointerId === lookId) {
-    camYaw -= (e.clientX - lookLast.x) * 0.006; camPitch = Math.max(-0.1, Math.min(1.1, camPitch + (e.clientY - lookLast.y) * 0.004));
+  } else if (e.pointerId === lookId && !cine) {
+    camYaw -= (e.clientX - lookLast.x) * 0.006; camPitch = Math.max(-1.2, Math.min(1.2, camPitch - (e.clientY - lookLast.y) * 0.005));
     lookLast = { x: e.clientX, y: e.clientY };
   }
 });
@@ -240,7 +298,14 @@ const endTouch = (e) => {
   if (e.pointerId === lookId) lookId = null;
 };
 canvas.addEventListener('pointerup', endTouch); canvas.addEventListener('pointercancel', endTouch);
-ui.attack.addEventListener('pointerdown', (e) => { e.preventDefault(); attackQueued = true; });
+ui.attack.addEventListener('pointerdown', (e) => { e.preventDefault(); pressAttack(); });
+ui.attack.addEventListener('pointerup', (e) => { e.preventDefault(); releaseAttack(); });
+ui.attack.addEventListener('pointercancel', () => releaseAttack());
+ui.block.addEventListener('pointerdown', (e) => { e.preventDefault(); touchBlock = true; });
+for (const ev of ['pointerup', 'pointercancel', 'pointerleave']) ui.block.addEventListener(ev, () => { touchBlock = false; });
+ui.finBtn.addEventListener('pointerdown', (e) => { e.preventDefault(); finQueued = true; });
+
+const isBlocking = () => blockHeld || touchBlock || keys.ShiftLeft || keys.ShiftRight;
 
 // send input 20x per second
 setInterval(() => {
@@ -248,15 +313,26 @@ setInterval(() => {
   let f = (keys.KeyW || keys.ArrowUp ? 1 : 0) - (keys.KeyS || keys.ArrowDown ? 1 : 0);
   let r = (keys.KeyD || keys.ArrowRight ? 1 : 0) - (keys.KeyA || keys.ArrowLeft ? 1 : 0);
   if (stickId !== null) { f = -stickVec.y; r = stickVec.x; }
-  if (!locked && !isTouch) { if (keys.KeyQ) camYaw += 0.08; if (keys.KeyE) camYaw -= 0.08; }
   const fx = Math.sin(camYaw), fz = Math.cos(camYaw);
-  ws.send(JSON.stringify({ t: 'in', mx: fx * f - fz * r, mz: fz * f + fx * r, yaw: camYaw, a: attackQueued ? 1 : 0, c: castQueued }));
-  attackQueued = false; castQueued = -1;
+  ws.send(JSON.stringify({ t: 'in', mx: fx * f - fz * r, mz: fz * f + fx * r, yaw: camYaw,
+    a: lightQueued ? 1 : 0, hv: heavyQueued ? 1 : 0, b: isBlocking() && charging < 0 ? 1 : 0, f: finQueued ? 1 : 0, c: castQueued }));
+  lightQueued = heavyQueued = finQueued = false; castQueued = -1;
 }, 50);
+
+// is there a low-health enemy right in front of me? (shows the finisher prompt)
+function finisherTarget() {
+  if (!myPos) return null;
+  const fx = Math.sin(camYaw), fz = Math.cos(camYaw);
+  for (const [id, e] of knights) {
+    if (id === myId || !e.alive || e.hp > 30 || (e.status & (16 | 4096))) continue;
+    const dx = e.x - myPos.x, dz = e.z - myPos.z, d = Math.hypot(dx, dz);
+    if (d < 4.2 && d > 0.01 && Math.acos(Math.max(-1, Math.min(1, (dx * fx + dz * fz) / d))) < 0.9) return e;
+  }
+  return null;
+}
 
 // ---------- render loop ----------
 const clock = new THREE.Clock();
-let myPos = null;
 const lerpAngle = (a, b, t) => a + ((((b - a) % (Math.PI * 2)) + Math.PI * 3) % (Math.PI * 2) - Math.PI) * t;
 function sample(buf, t) {
   if (!buf.length) return null;
@@ -267,28 +343,55 @@ function sample(buf, t) {
   }
   return buf[buf.length - 1];
 }
-const camGoal = new THREE.Vector3(), target = new THREE.Vector3();
+const target = new THREE.Vector3(), camGoal = new THREE.Vector3();
+let mySpeed = 0, bob = 0;
 function frame() {
   requestAnimationFrame(frame);
   const dt = Math.min(clock.getDelta(), 0.05), time = clock.elapsedTime, now = performance.now();
+  localCd -= dt; if (charging >= 0) charging += dt;
   for (const [id, e] of knights) {
     const s = sample(e.buf, now - (id === myId ? 60 : 110)); if (!s) continue;
-    e.k.place(s.x, heightAt(s.x, s.z), s.z, id === myId ? camYaw : s.yaw, dt);
+    e.k.place(s.x, heightAt(s.x, s.z), s.z, id === myId && !cine ? camYaw : s.yaw, dt);
     e.k.update(dt, time);
-    if (id === myId) myPos = { x: s.x, z: s.z };
+    if (id === myId) { myPos = { x: s.x, z: s.z }; mySpeed = e.k.speed; e.k.root.visible = !!cine; }
   }
   world.update(time, dt); effects.update(dt);
-  if (playing && myPos) {
-    target.set(myPos.x, heightAt(myPos.x, myPos.z) + 4.2, myPos.z);
-    const dist = isTouch ? 12 : 11;
-    const cx = target.x - Math.sin(camYaw) * Math.cos(camPitch) * dist, cz = target.z - Math.cos(camYaw) * Math.cos(camPitch) * dist;
-    camGoal.set(cx, Math.max(target.y + Math.sin(camPitch) * dist, heightAt(cx, cz) + 1.5), cz);
-    camera.position.lerp(camGoal, 0.35);
-    camera.lookAt(target.x + Math.sin(camYaw) * 6, target.y + 0.5, target.z + Math.cos(camYaw) * 6);
-    world.follow(myPos.x, target.y, myPos.z);
-  } else {
+
+  // HUD feedback
+  hurtFlash = Math.max(0, hurtFlash - dt * 2.5); ui.hurt.style.opacity = hurtFlash;
+  const chargeK = charging >= 0 ? Math.min(1, charging / HEAVY_HOLD) : 0;
+  ui.charge.style.opacity = charging > 0.1 ? 1 : 0; ui.chargeFill.style.width = `${chargeK * 100}%`;
+  const ft = playing && !cine ? finisherTarget() : null;
+  ui.finPrompt.classList.toggle('hidden', !ft || isTouch); ui.finBtn.classList.toggle('hidden', !ft);
+
+  shake = Math.max(0, shake - dt * 2);
+  if (cine) {                                            // cinematic orbit around both knights
+    cine.t += dt;
+    const a = knights.get(cine.a), v = knights.get(cine.v);
+    if (!a || !v || cine.t > 2.3) endCine();
+    else {
+      const cx = (a.k.root.position.x + v.k.root.position.x) / 2, cz = (a.k.root.position.z + v.k.root.position.z) / 2;
+      const ang = Math.atan2(v.k.root.position.x - a.k.root.position.x, v.k.root.position.z - a.k.root.position.z) + cine.start * (1.3 + cine.t * 0.5);
+      const r = 7.5 - cine.t * 1.2, cy = heightAt(cx, cz);
+      camGoal.set(cx + Math.sin(ang) * r, cy + 3.2 + cine.t * 0.4, cz + Math.cos(ang) * r);
+      camera.position.lerp(camGoal, cine.t < 0.05 ? 1 : 0.12);
+      camera.fov = THREE.MathUtils.lerp(camera.fov, 48, 0.08); camera.updateProjectionMatrix();
+      camera.lookAt(cx, cy + 2.4, cz);
+    }
+  } else if (playing && myPos) {                         // first person
+    bob += dt * (2 + mySpeed * 1.1);
+    const amp = Math.min(1, mySpeed / 8), gy = heightAt(myPos.x, myPos.z);
+    const me = knights.get(myId), big = me && (me.status & 256) ? 1.5 : 1;
+    camera.position.set(myPos.x + Math.sin(camYaw) * 0.25, gy + 4.45 * big + Math.abs(Math.sin(bob)) * 0.12 * amp, myPos.z + Math.cos(camYaw) * 0.25);
+    camera.rotation.set(camPitch + (Math.random() - 0.5) * shake * 0.08, camYaw + Math.PI + (Math.random() - 0.5) * shake * 0.08, Math.sin(bob * 0.5) * 0.01 * amp);
+    const fovGoal = FOV - chargeK * 8 + (me && (me.status & 2) ? 8 : 0);
+    camera.fov = THREE.MathUtils.lerp(camera.fov, fovGoal, 0.15); camera.updateProjectionMatrix();
+    world.follow(myPos.x, gy, myPos.z);
+    vm.update(dt, time, mySpeed, isBlocking() && charging < 0, chargeK);
+  } else {                                               // title screen: slow orbit over the battlefield
     const a = time * 0.05; target.set(0, heightAt(0, 0) + 6, 0);
-    camera.position.set(Math.sin(a) * 60, target.y + 22, Math.cos(a) * 60); camera.lookAt(target);
+    camera.position.set(Math.sin(a) * 70, target.y + 26, Math.cos(a) * 70); camera.lookAt(target);
+    if (camera.fov !== 60) { camera.fov = 60; camera.updateProjectionMatrix(); }
     world.follow(0, target.y, 0);
   }
   composer.render();

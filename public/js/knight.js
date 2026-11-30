@@ -123,10 +123,11 @@ export class Knight {
   }
 
   setFace(expr, t = 0.7) { this.faceMat.map = FACES[expr]; this.exprT = t; }
-  attack() { this.attackT = 0; this.setFace('grin', 0.5); }
+  attack(type = 2) { this.attackT = 0; this.atkType = type; this.setFace('grin', 0.5); }
+  finisher(role, kind) { this.finT = 0; this.finRole = role; this.finKind = kind; this.setFace(role === 'a' ? 'smirk' : 'scared', 2.2); }
   hurt(hp) { this.hurtT = 0; this.flash = 1; this.setFace('scared', 0.6); this.drawTag(hp); }
   die() { this.deadT = 0; this.tag.visible = false; this.setFace('scared', 99); }
-  respawn(hp) { this.deadT = -1; this.root.rotation.x = 0; this.tag.visible = !this.isMe; this.setFace('cool', 0); this.drawTag(hp); }
+  respawn(hp) { this.deadT = -1; this.finT = -1; this.root.rotation.x = 0; this.root.rotation.z = 0; this.body.position.z = 0; this.tag.visible = !this.isMe; this.setFace('cool', 0); this.drawTag(hp); }
   dispose(scene) { scene.remove(this.root); this.tagTex.dispose(); }
 
   place(x, y, z, yaw, dt) {
@@ -142,11 +143,44 @@ export class Knight {
     const p = { y: Math.abs(s) * 0.12 * amp + Math.sin(time * 2) * 0.02, rotX: 0, rotY: 0,
       legL: 0.65 * amp * s, legR: -0.65 * amp * s, armRx: -0.55 * amp * s, armRz: -0.1, armLx: -0.9 + 0.15 * amp * s, armLz: 0.15, headX: 0 };
 
-    if (this.attackT >= 0) {                       // big overhead slash
-      this.attackT += dt; const k = this.attackT / 0.42;
-      if (k < 0.35) { const w = ease(k / 0.35); p.armLx = THREE.MathUtils.lerp(p.armLx, -2.8, w); p.armLz = 0.15 + 0.5 * w; p.rotY = 0.35 * w; }
-      else { const w = ease((k - 0.35) / 0.65); p.armLx = THREE.MathUtils.lerp(-2.8, -0.3, w); p.armLz = 0.65 - 1.0 * w; p.rotY = 0.35 - 0.7 * w; p.y -= 0.15 * bump(w); }
+    const st = this.status;
+    if (st & 1024) { p.armLx = -1.55; p.armLz = 1.15; p.rotY = -0.3; p.legL *= 0.4; p.legR *= 0.4; }       // blocking: sword across the body
+    if (st & 2048) { p.rotX -= 0.35; p.armLx = 0.2; p.armRx = 0.3; }                                       // staggered
+    if (this.attackT >= 0) {
+      const heavy = this.atkType === 3, dur = heavy ? 0.6 : 0.36;
+      this.attackT += dt; const k = this.attackT / dur;
+      if (this.atkType === 2 || heavy) {           // overhead / heavy slash
+        const top = heavy ? -3.0 : -2.8;
+        if (k < 0.35) { const w = ease(k / 0.35); p.armLx = THREE.MathUtils.lerp(p.armLx, top, w); p.armLz = 0.15 + 0.5 * w; p.rotY = (heavy ? 0.7 : 0.35) * w; }
+        else { const w = ease((k - 0.35) / 0.65); p.armLx = THREE.MathUtils.lerp(top, -0.3, w); p.armLz = 0.65 - 1.0 * w; p.rotY = (heavy ? 0.7 : 0.35) - (heavy ? 1.4 : 0.7) * w; p.y -= (heavy ? 0.35 : 0.15) * bump(w); }
+      } else {                                     // horizontal slashes, alternating direction
+        const dir = this.atkType === 0 ? 1 : -1, w = ease(k);
+        p.armLx = -1.5; p.armLz = 0.15 + (1.3 - 2.0 * w) * (dir > 0 ? 1 : -0.4) ;
+        p.rotY = dir * (0.6 - 1.2 * w);
+      }
       if (k >= 1) this.attackT = -1;
+    }
+    if (this.finT >= 0 && this.finT !== undefined) {          // finishing moves
+      this.finT += dt; const t = this.finT;
+      if (this.finRole === 'a') {
+        if (this.finKind === 0) {                  // overhead slam
+          if (t < 0.6) { const w = ease(t / 0.6); p.armLx = THREE.MathUtils.lerp(-0.9, -3.1, w); p.armLz = 0.3; p.y += 0.3 * w; }
+          else { const w = ease((t - 0.6) / 0.25); p.armLx = THREE.MathUtils.lerp(-3.1, -0.6, w); p.y -= 0.5 * w; p.rotX = 0.25 * w; }
+        } else if (this.finKind === 1) {           // spin slash
+          const w = ease(Math.min(1, t / 0.9)); p.rotY = w * Math.PI * 2; p.armLx = -1.55; p.armLz = 1.3; p.armRz = -1.2; p.y += 0.4 * bump(w);
+        } else {                                   // thrust
+          if (t < 0.5) { const w = ease(t / 0.5); p.armLx = -1.5; p.armLz = 0.5; p.rotY = 0.6 * w; this.body.position.z = -0.4 * w; }
+          else { const w = ease((t - 0.5) / 0.2); p.armLx = -1.57; p.armLz = 0.05; p.rotY = 0.6 - 0.6 * w; }
+        }
+        p.legL = p.legR = 0;
+      } else {                                     // victim: staggers, drops to the knees, falls
+        const kneel = ease((t - 0.35) / 0.4);
+        p.rotX = -0.25 * bump(Math.min(1, t / 0.35)) + 0.35 * kneel; p.y -= 1.0 * kneel;
+        p.legL = p.legR = -1.4 * kneel; p.armLx = 0.3; p.armRx = 0.3 + 0.4 * kneel;
+        if (t > 1.2) this.root.rotation.z = -1.5 * ease((t - 1.2) / 0.5);
+        if (t > 0.85 && t < 0.95) this.flash = 1;
+      }
+      if (t > 2.0) { this.finT = -1; this.body.position.z = 0; }
     }
     if (this.hurtT >= 0) { this.hurtT += dt; p.rotX -= 0.3 * bump(this.hurtT / 0.3); if (this.hurtT > 0.3) this.hurtT = -1; }
     if (this.deadT >= 0) { this.deadT += dt; this.root.rotation.x = -Math.PI / 2 * ease(this.deadT / 0.5); p.legL = p.legR = 0; p.armLx = -0.3; p.armRx = 0; }

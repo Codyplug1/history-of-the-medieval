@@ -13,7 +13,7 @@ function glowTexture(inner, outer) {
 
 export function createWorld(scene, low = false) {
   const rand = mulberry32(21);
-  scene.fog = new THREE.FogExp2(0x070d20, 0.0055);
+  scene.fog = new THREE.FogExp2(0x070d20, 0.0048);
 
   // sky dome
   scene.add(new THREE.Mesh(new THREE.SphereGeometry(900, 32, 16), new THREE.ShaderMaterial({
@@ -83,7 +83,7 @@ export function createWorld(scene, low = false) {
       float k = position.y / 0.42; float ph = instanceMatrix[3].x * 0.7 + instanceMatrix[3].z * 0.5;
       transformed.x += sin(uTime * 2.2 + ph) * 0.1 * k * k; transformed.z += cos(uTime * 1.7 + ph) * 0.06 * k * k;`);
   };
-  const GN = low ? 14000 : 60000, grass = new THREE.InstancedMesh(blade, grassMat, GN);
+  const GN = low ? 18000 : 80000, grass = new THREE.InstancedMesh(blade, grassMat, GN);
   const m4 = new THREE.Matrix4(), q = new THREE.Quaternion(), s3 = new THREE.Vector3(), p3 = new THREE.Vector3(), e = new THREE.Euler();
   for (let i = 0; i < GN; i++) {
     const a = rand() * Math.PI * 2, r = Math.sqrt(rand()) * (ARENA_R - 4), x = Math.cos(a) * r, z = Math.sin(a) * r;
@@ -145,7 +145,8 @@ export function createWorld(scene, low = false) {
   const stoneMat = new THREE.MeshStandardMaterial({ color: 0x3a3a3e, roughness: 0.8, metalness: 0.2 });
   const flameTex = glowTexture('rgba(255,240,180,1)', 'rgba(255,120,20,0.55)');
   const bowlGeo = new THREE.CylinderGeometry(1.1, 0.6, 0.8, 16), postGeo = new THREE.CylinderGeometry(0.35, 0.5, 2.6, 10);
-  const spots = [[0, 0, 12], ...Array.from({ length: 8 }, (_, k) => [k * Math.PI / 4, 1, 45])];
+  const spots = [[0, 0, 12], ...Array.from({ length: 8 }, (_, k) => [k * Math.PI / 4, 1, 45]),
+    ...Array.from({ length: 10 }, (_, k) => [k * Math.PI / 5 + 0.3, 2, 105])];
   for (const [a, ring, r] of spots) {
     for (const off of ring ? [0] : [0, Math.PI * 2 / 3, Math.PI * 4 / 3]) {
       const x = Math.cos(a + off) * r, z = Math.sin(a + off) * r, y = heightAt(x, z);
@@ -154,7 +155,7 @@ export function createWorld(scene, low = false) {
       const flame = new THREE.Sprite(new THREE.SpriteMaterial({ map: flameTex, blending: THREE.AdditiveBlending, depthWrite: false, transparent: true }));
       flame.position.set(x, y + 4, z); flame.scale.set(2.6, 3.4, 1); scene.add(flame);
       let light = null;
-      if (!low || !ring) { light = new THREE.PointLight(0xff8a3a, 60, 26, 2); light.position.set(x, y + 4.2, z); scene.add(light); }
+      if ((!low || !ring) && ring !== 2) { light = new THREE.PointLight(0xff8a3a, 60, 26, 2); light.position.set(x, y + 4.2, z); scene.add(light); }
       braziers.push({ flame, light, seed: rand() * 100 });
     }
   }

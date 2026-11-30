@@ -66,7 +66,7 @@ class Room {
     const p = { id: nextId++, name, bot, x, z, yaw: Math.random() * Math.PI * 2, hp: 100, alive: true, respawn: 0,
       kills: 0, deaths: 0, cooldown: 0, swings: 0, lastHit: 0, input: { mx: 0, mz: 0, yaw: 0, attack: false, cast: -1 },
       skill: bot ? 0.45 + Math.random() * 0.5 : 1, wander: null, color: Math.floor(Math.random() * 10),
-      ab: rnd4(), cds: [0, 0, 0, 0], st: {}, vel: null };
+      ab: rnd4(), cds: [0, 0, 0, 0], st: {}, vel: null, blocking: false, combo: 0, swingType: 0, fin: null, blockT: 0 };
     this.players.set(p.id, p); return p;
   }
   balanceBots() {
@@ -78,11 +78,17 @@ class Room {
   }
 
   // ----- damage -----
-  damage(src, o, amount, kb = 1.6, fromX = src.x, fromZ = src.z) {
+  facing(o, x, z, maxAng = 1.2) {          // is o looking toward point (x, z)?
+    const [fx_, fz_] = fwd(o), dx = x - o.x, dz = z - o.z, d = Math.hypot(dx, dz) || 1;
+    return Math.acos(Math.max(-1, Math.min(1, (dx * fx_ + dz * fz_) / d))) < maxAng;
+  }
+  damage(src, o, amount, kb = 1.6, fromX = src.x, fromZ = src.z, melee = false) {
     if (!o.alive || o === src) return;
+    if (o.fin && o.fin.other !== src) return;                     // nobody interrupts a finisher
     if (has(src, 'rage')) amount *= 1.5;
     if (has(src, 'giant')) amount *= 1.3;
     if (has(o, 'shield')) amount *= 0.5;
+    if (!melee && o.blocking && this.facing(o, fromX, fromZ)) amount *= 0.5;
     o.hp -= amount; o.lastHit = 0;
     if (has(src, 'vampire')) src.hp = Math.min(100, src.hp + amount * 0.5);
     const dx = o.x - fromX, dz = o.z - fromZ, d = Math.hypot(dx, dz) || 1;
@@ -92,7 +98,8 @@ class Room {
   }
   kill(killer, o) {
     if (!o.alive) return;
-    o.hp = 0; o.alive = false; o.respawn = 3; o.deaths++; o.st = {}; o.vel = null;
+    if (o.fin && o.fin.other.fin) { o.fin.other.fin = null; o.fin.other.st.fin = 0; }   // free the other knight
+    o.hp = 0; o.alive = false; o.respawn = 3; o.deaths++; o.st = {}; o.vel = null; o.fin = null; o.blocking = false;
     if (killer !== o) killer.kills++;
     this.events.push({ k: killer.name, v: o.name });
   }
@@ -110,22 +117,50 @@ class Room {
     }
     return best;
   }
-  swing(p) {
-    if (p.cooldown > 0 || !p.alive || has(p, 'frozen')) return;
-    p.cooldown = 0.6; p.swings++; p.st.invis = 0;
-    const range = has(p, 'giant') ? 5 : 3.6, [fx_, fz_] = fwd(p);
+  // light swings alternate direction (0 right-to-left, 1 left-to-right, 2 overhead); heavy = 3
+  swing(p, heavy = false) {
+    if (p.cooldown > 0 || !p.alive || p.fin || has(p, 'frozen') || has(p, 'stagger')) return;
+    p.cooldown = heavy ? 1.0 : 0.48; p.swings++; p.st.invis = 0; p.blocking = false;
+    p.swingType = heavy ? 3 : (p.combo = (p.combo + 1) % 3);
+    const range = (heavy ? 4.4 : 3.9) * (has(p, 'giant') ? 1.35 : 1), [fx_, fz_] = fwd(p);
     for (const o of this.players.values()) {
       if (o === p || !o.alive) continue;
       const dx = o.x - p.x, dz = o.z - p.z, d = Math.hypot(dx, dz);
       if (d > range || d < 0.01) continue;
-      if (Math.acos(Math.max(-1, Math.min(1, (dx * fx_ + dz * fz_) / d))) > 1.0) continue;
-      this.damage(p, o, 25);
+      if (Math.acos(Math.max(-1, Math.min(1, (dx * fx_ + dz * fz_) / d))) > (heavy ? 1.15 : 1.0)) continue;
+      if (o.blocking && this.facing(o, p.x, p.z)) {
+        if (heavy) {                                   // heavy swing breaks the guard
+          o.blocking = false; o.st.stagger = 0.9;
+          this.fx.push([150, +o.x.toFixed(1), +o.z.toFixed(1), 0, p.id]);
+          this.damage(p, o, 20, 2.8, p.x, p.z, true);
+        } else {                                       // blocked: sparks, attacker recoils
+          this.fx.push([151, +o.x.toFixed(1), +o.z.toFixed(1), 0, p.id]);
+          p.cooldown += 0.25;
+          this.damage(p, o, 3, 0.6, p.x, p.z, true);
+        }
+      } else {
+        this.fx.push([152, +o.x.toFixed(1), +o.z.toFixed(1), heavy ? 1 : 0, p.id]);
+        this.damage(p, o, heavy ? 40 : 20, heavy ? 3.5 : 1.3, p.x, p.z, true);
+      }
     }
+  }
+
+  // finishing move on a low-health enemy right in front of you
+  finisher(p) {
+    if (!p.alive || p.fin || has(p, 'frozen') || has(p, 'stagger')) return false;
+    const t = this.nearestInFront(p, 4.2, 0.9);
+    if (!t || t.hp > 30 || t.fin) return false;
+    const [fx_, fz_] = fwd(p), kind = Math.floor(Math.random() * 3);
+    p.fin = { role: 'a', other: t, t: 1.9 }; t.fin = { role: 'v', other: p, t: 1.9 };
+    p.st.fin = 1.9; t.st.fin = 1.9; p.vel = t.vel = null; p.blocking = t.blocking = false; p.st.invis = 0;
+    t.x = p.x + fx_ * 2.4; t.z = p.z + fz_ * 2.4; t.yaw = p.yaw + Math.PI;
+    this.fx.push([200, +p.x.toFixed(2), +p.z.toFixed(2), +p.yaw.toFixed(3), p.id, t.id, kind]);
+    return true;
   }
 
   // ----- the 20 abilities -----
   cast(p, slot) {
-    if (!p.alive || has(p, 'frozen') || slot < 0 || slot > 3 || p.cds[slot] > 0) return;
+    if (!p.alive || p.fin || has(p, 'frozen') || has(p, 'stagger') || slot < 0 || slot > 3 || p.cds[slot] > 0) return;
     const id = p.ab[slot]; p.cds[slot] = ABILITIES[id].cd;
     const [fx_, fz_] = fwd(p);
     if (id !== 10) p.st.invis = 0;
@@ -175,7 +210,14 @@ class Room {
       inp.yaw = b.yaw + diff * Math.min(1, dt * 6 * b.skill);
       if (best > 2.7) { inp.mx = dx / best; inp.mz = dz / best; }
       else { const side = Math.sin(performance.now() / 600 + b.id) * 0.6; inp.mx = Math.cos(want) * side; inp.mz = -Math.sin(want) * side; }
-      inp.attack = best < 3.6 && Math.abs(diff) < 0.6 && Math.random() < b.skill * 0.25;
+      inp.attack = best < 3.8 && Math.abs(diff) < 0.6 && Math.random() < b.skill * 0.25;
+      inp.heavy = false;
+      if (inp.attack && Math.random() < 0.2) { inp.attack = false; inp.heavy = true; }
+      // block when the enemy just swung, finish low-health enemies
+      b.blockT -= dt;
+      if (best < 5 && target.cooldown > 0.2 && b.blockT <= 0 && Math.random() < 0.3 * b.skill) b.blockT = 0.55;
+      inp.block = b.blockT > 0;
+      inp.fin = target.hp <= 30 && best < 4 && Math.abs(diff) < 0.5 && Math.random() < 0.35 * b.skill;
       if (Math.random() < 0.06 * b.skill) {
         const facing = Math.abs(diff) < 0.35;
         for (let s = 0; s < 4; s++) {
@@ -188,7 +230,8 @@ class Room {
     } else {
       if (!b.wander || Math.hypot(b.wander[0] - b.x, b.wander[1] - b.z) < 3) b.wander = this.freeSpot();
       const dx = b.wander[0] - b.x, dz = b.wander[1] - b.z, d = Math.hypot(dx, dz) || 1;
-      inp.mx = (dx / d) * 0.6; inp.mz = (dz / d) * 0.6; inp.yaw = Math.atan2(dx, dz); inp.attack = false;
+      inp.mx = (dx / d) * 0.6; inp.mz = (dz / d) * 0.6; inp.yaw = Math.atan2(dx, dz);
+      inp.attack = inp.heavy = inp.block = inp.fin = false;
       if (b.hp < 60) { const s = b.ab.indexOf(3); if (s >= 0 && b.cds[s] <= 0) inp.cast = s; }
     }
   }
@@ -197,17 +240,36 @@ class Room {
     for (const p of this.players.values()) {
       if (!p.alive) {
         p.respawn -= dt;
-        if (p.respawn <= 0) { const [x, z] = this.freeSpot(); Object.assign(p, { x, z, hp: 100, alive: true, ab: rnd4(), cds: [0, 0, 0, 0], st: {} }); }
+        if (p.respawn <= 0) { const [x, z] = this.freeSpot(); Object.assign(p, { x, z, hp: 100, alive: true, ab: rnd4(), cds: [0, 0, 0, 0], st: {}, fin: null, blocking: false }); }
         continue;
       }
       for (const k in p.st) if (p.st[k] > 0) p.st[k] -= dt;
       for (let s = 0; s < 4; s++) if (p.cds[s] > 0) p.cds[s] -= dt;
-      if (p.bot) this.botThink(p, dt);
+      p.cooldown -= dt; p.lastHit += dt;
       const inp = p.input;
-      if (!has(p, 'frozen')) {
+      // finishing move in progress: both knights are locked in place
+      if (p.fin) {
+        p.fin.t -= dt;
+        const o = p.fin.other;
+        if (p.fin.role === 'a' && p.fin.t <= 0) {          // the attacker's timer decides the kill
+          if (o.alive && o.fin) {
+            this.kill(p, o); p.hp = Math.min(100, p.hp + 30);
+            this.fx.push([201, +o.x.toFixed(1), +o.z.toFixed(1), 0, p.id]);
+          }
+          p.fin = null; p.st.fin = 0;
+        } else if (p.fin && p.fin.role === 'v' && (p.fin.t <= -0.5 || !o.alive || o.fin?.other !== p)) {
+          p.fin = null; p.st.fin = 0;                      // safety: release the victim if the attacker is gone
+        } else if (p.fin && p.fin.role === 'v') p.st.fin = Math.max(p.st.fin, 0.1);
+        if (!p.bot) { inp.attack = inp.heavy = inp.fin = false; inp.cast = -1; }
+        continue;
+      }
+      if (p.bot) this.botThink(p, dt);
+      p.blocking = !!inp.block && !has(p, 'frozen') && !has(p, 'stagger') && p.cooldown < 0.3;
+      if (p.blocking) p.st.block = 0.12;
+      if (!has(p, 'frozen') && !has(p, 'stagger')) {
         let mx = +inp.mx || 0, mz = +inp.mz || 0; const len = Math.hypot(mx, mz);
         if (len > 1) { mx /= len; mz /= len; }
-        const sp = (p.bot ? 9 * 0.82 : 9) * (has(p, 'sprint') ? 1.7 : 1) * (has(p, 'slow') ? 0.5 : 1);
+        const sp = (p.bot ? 9 * 0.82 : 9) * (has(p, 'sprint') ? 1.7 : 1) * (has(p, 'slow') ? 0.5 : 1) * (p.blocking ? 0.45 : 1);
         p.x += mx * sp * dt; p.z += mz * sp * dt;
         if (Number.isFinite(+inp.yaw)) p.yaw = +inp.yaw;
       }
@@ -221,10 +283,11 @@ class Room {
         const dx = p.x - ox, dz = p.z - oz, d = Math.hypot(dx, dz), min = or + 0.8;
         if (d < min && d > 0.001) { p.x = ox + (dx / d) * min; p.z = oz + (dz / d) * min; }
       }
-      p.cooldown -= dt; p.lastHit += dt;
-      if (inp.attack) this.swing(p);
+      if (inp.fin) this.finisher(p);
+      if (!p.fin && inp.heavy) this.swing(p, true);
+      else if (!p.fin && inp.attack) this.swing(p);
       if (inp.cast >= 0) this.cast(p, inp.cast);
-      if (!p.bot) { inp.attack = false; inp.cast = -1; }
+      if (!p.bot) { inp.attack = inp.heavy = inp.fin = false; inp.cast = -1; }
       if (p.alive && p.lastHit > 4 && p.hp < 100) p.hp = Math.min(100, p.hp + 6 * dt);
     }
     for (const pr of this.projectiles) {
@@ -251,7 +314,7 @@ class Room {
     const bits = (q) => { let b = 0; for (const k in ST) if (has(q, k)) b |= ST[k]; return b; };
     const p = [...this.players.values()].map((q) => [q.id, +q.x.toFixed(2), +q.z.toFixed(2), +q.yaw.toFixed(3), Math.round(q.hp),
       q.alive ? 1 : 0, q.swings, q.kills, q.deaths, q.name, q.bot ? 1 : 0, q.color, Math.max(0, +q.respawn.toFixed(1)),
-      bits(q), q.ab, q.cds.map((c) => Math.max(0, +c.toFixed(1)))]);
+      bits(q), q.ab, q.cds.map((c) => Math.max(0, +c.toFixed(1))), q.swingType]);
     const pr = this.projectiles.map((x) => [+x.x.toFixed(2), +x.z.toFixed(2), x.type]);
     const msg = JSON.stringify({ t: 's', p, pr, fx: this.fx, ev: this.events, h: this.humans().length });
     this.events = []; this.fx = [];
@@ -325,6 +388,9 @@ wss.on('connection', (ws) => {
       i.mx = Math.max(-1, Math.min(1, +m.mx || 0)); i.mz = Math.max(-1, Math.min(1, +m.mz || 0));
       if (Number.isFinite(+m.yaw)) i.yaw = +m.yaw;
       if (m.a) i.attack = true;
+      if (m.hv) i.heavy = true;
+      if (m.f) i.fin = true;
+      i.block = !!m.b;
       if (Number.isInteger(m.c) && m.c >= 0 && m.c < 4) i.cast = m.c;
     }
   });

@@ -1,5 +1,5 @@
 // Shared by the server (Node) and the browser: map size and ground height, so both agree exactly.
-export const ARENA_R = 115;     // playable radius
+export const ARENA_R = 150;     // playable radius
 export const MAX_PLAYERS = 20;
 
 function hash(x, y) { const s = Math.sin(x * 127.1 + y * 311.7) * 43758.5453; return s - Math.floor(s); }
@@ -31,15 +31,15 @@ export function heightAt(x, z) {
 // deterministic decoration spots (trees, rocks) so every player sees the same map
 export function decorations() {
   const rnd = mulberry32(99), trees = [], rocks = [];
-  while (trees.length < 140) {
+  while (trees.length < 210) {
     const a = rnd() * Math.PI * 2, r = 30 + rnd() * (ARENA_R - 30);
     trees.push([Math.cos(a) * r, Math.sin(a) * r, 0.9 + rnd() * 0.6]);
   }
-  for (let k = 0; k < 110; k++) {        // dense forest on the edge mountains
+  for (let k = 0; k < 140; k++) {        // dense forest on the edge mountains
     const a = rnd() * Math.PI * 2, r = ARENA_R + 2 + rnd() * 40;
     trees.push([Math.cos(a) * r, Math.sin(a) * r, 1.3 + rnd() * 0.9]);
   }
-  for (let k = 0; k < 45; k++) {
+  for (let k = 0; k < 70; k++) {
     const a = rnd() * Math.PI * 2, r = 12 + rnd() * (ARENA_R - 15);
     rocks.push([Math.cos(a) * r, Math.sin(a) * r, 0.6 + rnd() * 1.4, rnd() * Math.PI]);
   }

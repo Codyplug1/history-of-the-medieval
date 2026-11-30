@@ -73,6 +73,26 @@ body.touch .desk { display: none; }
 #dead-title { font-size: 72px; font-weight: 900; letter-spacing: 10px; color: #ff6b6b; text-shadow: 0 0 30px rgba(255,60,60,0.8); }
 #dead-sub { font-size: 20px; margin-top: 8px; }
 
+/* ---------- cinematic + combat feedback ---------- */
+#bars { position: fixed; inset: 0; pointer-events: none; z-index: 5; }
+.bar { position: absolute; left: 0; right: 0; height: 0; background: #000; transition: height 0.35s ease; }
+.bar.top { top: 0; } .bar.bottom { bottom: 0; }
+#bars.on .bar { height: 11vh; }
+body.cine #hud > *:not(#hurt):not(#feed) { opacity: 0; transition: opacity 0.3s; }
+#hurt { position: absolute; inset: 0; opacity: 0; background: radial-gradient(ellipse at center, transparent 40%, rgba(200,0,0,0.65) 100%); }
+#finprompt { position: absolute; top: 58%; width: 100%; text-align: center; font-size: 26px; font-weight: 900; letter-spacing: 6px;
+  color: #ffcf4a; text-shadow: 0 0 18px rgba(255,180,40,0.9); animation: pulse 0.6s infinite alternate; }
+#finprompt b { display: inline-block; padding: 2px 12px; margin-right: 8px; border: 2px solid #ffcf4a; border-radius: 6px; }
+@keyframes pulse { from { transform: scale(1); } to { transform: scale(1.08); } }
+#charge { position: absolute; left: 50%; top: calc(50% + 26px); width: 70px; height: 5px; margin-left: -35px; border-radius: 3px;
+  background: rgba(255,255,255,0.15); opacity: 0; }
+#charge-fill { height: 100%; width: 0%; background: #ffcf4a; border-radius: 3px; box-shadow: 0 0 8px #ffcf4a; }
+#btn-block { position: absolute; right: calc(132px + env(safe-area-inset-right)); bottom: 168px; width: 70px; height: 70px; border-radius: 50%;
+  font-size: 30px; background: rgba(120,170,255,0.3); border: 3px solid rgba(190,220,255,0.8); pointer-events: auto; touch-action: none; }
+#btn-fin { position: absolute; right: calc(24px + env(safe-area-inset-right)); bottom: 140px; padding: 14px 18px; border-radius: 14px;
+  font-size: 18px; font-weight: 900; letter-spacing: 2px; color: #071022; background: linear-gradient(#ffe07a, #ffb52e);
+  border: none; box-shadow: 0 0 24px rgba(255,190,60,0.8); pointer-events: auto; touch-action: none; animation: pulse 0.6s infinite alternate; }
+
 /* ---------- phone / tablet layout ---------- */
 #touch { position: fixed; inset: 0; pointer-events: none; }
 #stick { position: absolute; width: 130px; height: 130px; border-radius: 50%; left: 40px; bottom: 40px; opacity: 0.0;

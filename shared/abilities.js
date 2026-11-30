@@ -23,4 +23,5 @@ export const ABILITIES = [
 ];
 
 // status effects sent as a bitmask
-export const ST = { shield: 1, sprint: 2, rage: 4, vampire: 8, invis: 16, frozen: 32, slow: 64, thorns: 128, giant: 256, air: 512 };
+export const ST = { shield: 1, sprint: 2, rage: 4, vampire: 8, invis: 16, frozen: 32, slow: 64, thorns: 128, giant: 256, air: 512,
+  block: 1024, stagger: 2048, fin: 4096 };

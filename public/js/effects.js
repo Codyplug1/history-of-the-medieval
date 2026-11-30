@@ -96,6 +96,10 @@ export class Effects {
         this.line(pts, 0xd0d0d0, 0.35);
       } break;
       case 19: this.ring(x, z, C.gold, 5, 0.6); this.burst(x, z, C.gold, 40, 3, 0.8, 2); break;
+      case 150: this.burst(x, z, C.gold, 50, 7, 0.6, 2); this.ring(x, z, C.gold, 3.5, 0.4, 2.5); this.flash(x, z, C.gold, 120, 0.25); break;   // guard break
+      case 151: this.burst(x, z, 0xfff2c0, 22, 5, 0.35, 1.5); break;                                                                       // blocked: sparks
+      case 152: this.burst(x, z, yaw ? 0xffb060 : 0xffe0b0, yaw ? 40 : 18, yaw ? 7 : 4, 0.4, 1.5); if (yaw) this.flash(x, z, C.orange, 80, 0.2); break; // hit sparks
+      case 201: this.ring(x, z, C.gold, 8, 0.8); this.ring(x, z, C.white, 5, 0.5, 1.5); this.burst(x, z, C.gold, 90, 6, 1.2, 4); this.flash(x, z, C.gold, 300, 0.6); break; // finisher
       case 100: this.ring(x, z, C.orange, 9, 0.7); this.ring(x, z, C.gold, 6, 0.5, 1); this.burst(x, z, C.orange, 80, 10, 1.0, 4); this.flash(x, z, C.orange, 400, 0.5); break;
       case 101: this.ring(x, z, C.dust, 5.5, 0.5); this.burst(x, z, C.dust, 40, 6, 0.6, 1.5); break;
       case 102: this.burst(x, z, C.orange, 40, 6, 0.6, 2); this.flash(x, z, C.orange, 150, 0.3); break;
